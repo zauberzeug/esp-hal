@@ -1231,6 +1231,28 @@ where
             // the 1-to-0 transition of the reset mode bit starts the recovery
             // sequence.
             self.regs().mode().modify(|_, w| w.reset_mode().set_bit());
+
+            // Errata workaround: on the ESP32 the receive error counter can
+            // still count up while the peripheral enters the bus-off state
+            // (e.g. on bus errors in quick succession) and is then left above
+            // zero. The recovery only ends once both error counters are zero,
+            // so it would never complete. Triggering the bus-off state anew,
+            // by setting the transmit error counter to 0 and then to 255,
+            // clears the receive error counter. ESP-IDF does the same
+            // (`TWAI_ERRATA_FIX_BUS_OFF_REC`).
+            #[cfg(esp32)]
+            {
+                self.regs()
+                    .tx_err_cnt()
+                    .write(|w| unsafe { w.tx_err_cnt().bits(0) });
+                self.regs()
+                    .tx_err_cnt()
+                    .write(|w| unsafe { w.tx_err_cnt().bits(255) });
+                // Clear the interrupt of the bus-off state triggered anew, so
+                // that it is not reported a second time.
+                let _ = self.regs().int_raw().read();
+            }
+
             self.regs().mode().modify(|_, w| w.reset_mode().clear_bit());
         }
     }
